@@ -1,301 +1,84 @@
-# F1 Prediction System
+# grand-prix-forecast
 
-A production-grade Formula 1 prediction system designed for accuracy and ease of use, featuring a modular architecture, advanced machine learning, and a streamlined workflow.
+Probabilistic Formula 1 race and qualifying forecasts, fitted and backtested on lap-level timing data.
+
+Every Grand Prix weekend gets three forecasts, each a full probability distribution over the finishing order.
+
+| Forecast | Cutoff | Evidence |
+| --- | --- | --- |
+| Qualifying | start of qualifying | this weekend's practice pace, season race pace |
+| Race, before qualifying | start of qualifying | this weekend's practice pace, season race pace |
+| Race, after qualifying | start of the race | qualifying position, season race pace |
+
+For each driver a forecast gives the probability of winning, of a top three and of a top ten finish, the expected position and, for races, the probability of retiring.
+
+## Results
+
+Walk-forward evaluation over 2023 to 2026, 92 events per forecast. Before each event the model is refitted on every earlier event and sees only data from before that event's cutoff. Features and constants were selected on 2019 to 2022.
+
+Each forecast is compared with a baseline from the same model family, fitted to a single ordering: practice order for qualifying, championship order for the race before qualifying, and qualifying order for the race after qualifying.
+
+| Forecast | Log loss | Baseline | Difference (95% interval) | Winner log loss | Baseline |
+| --- | --- | --- | --- | --- | --- |
+| Qualifying | 0.2644 | 0.3149 | −0.0505 (−0.0675 to −0.0339) | 1.61 | 2.07 |
+| Race, before qualifying | 0.2829 | 0.3149 | −0.0320 (−0.0439 to −0.0195) | 1.48 | 1.88 |
+| Race, after qualifying | 0.2500 | 0.2728 | −0.0228 (−0.0330 to −0.0126) | 1.05 | 1.28 |
+
+Log loss is the mean binary log loss of the win, top three and top ten probabilities over every driver and event. Winner log loss is the negative log of the probability given to the eventual winner. Lower is better for both. The interval is a paired bootstrap over events.
+
+## Method
+
+**Pace.** A lap counts when it is not the opening lap, runs without a safety car, virtual safety car or red flag, is neither an in nor an out lap, was not deleted, and is within 107% of the field median for that lap. A driver's pace in one race is the median percent gap to the field median over those laps. Practice pace is the gap of a driver's best lap to the fastest lap of the session.
+
+**Pooling.** Season race pace is a recency-weighted mean, discounting each earlier race by 0.9, and a race with fewer than 30 clean laps counts proportionally less. Each driver is shrunk toward their car, and each car toward half of its team's average gap over the last eight races of the previous season. Renamed teams are linked across seasons. Practice pace weights the latest session most, halving the weight for each earlier session, caps gaps at 3% and shrinks drivers toward their team.
+
+**Ranking.** The finishing order is a reverse Plackett-Luce ranking, built from last place upward: each remaining driver is the next eliminated with probability proportional to the exponential of minus their utility. Utility is linear in the features and fitted by maximum likelihood on the order of classified finishers, with a small ridge penalty.
+
+**Retirements.** A team's retirement rate this season is shrunk toward the field rate with a prior weight of 30 starts. Retired drivers are placed at the back.
+
+**Simulation.** Each of 20,000 draws subtracts Gumbel noise from the utilities, which samples the ranking exactly, and applies retirements. Probabilities are frequencies over draws, with a fixed seed per event.
 
 ## Usage
 
-Here is the complete workflow for fetching data, training models, and making predictions.
+Requires Python 3.11 or later.
 
-### Step 1: Fetch Data
-
-Download the latest F1 data, including race results, qualifying, and weather information. The system is smart and will only fetch new or missing data.
-
-```bash
-python scripts/predict.py fetch-data
+```sh
+pip install git+https://github.com/Samarth2001/grand-prix-forecast
+gpforecast forecast
+gpforecast forecast 2026 22 --stage qualifying
+gpforecast backtest --stage race-pre-qualifying
 ```
 
-To force a complete refresh of all data (recommended for the first run), use the `--force` flag:
-
-```bash
-python scripts/predict.py fetch-data --force
-```
-
-### Step 2: Train Models
-
-Train the qualifying and race prediction models using the latest data. This step only needs to be run after you have fetched new historical data.
-
-```bash
-python scripts/predict.py train
-```
-
-### Step 3: Make Predictions
-
-The CLI is designed for ergonomics and reproducibility.
-
-```bash
-# Qualifying or Race (single event)
-python scripts/predict.py predict --year 2024 --race "Italian Grand Prix" --session qualifying
-python scripts/predict.py predict --year 2024 --race "Italian Grand Prix" --session race
-
-# Scenarios for race predictions via --mode
-#   - pre-weekend: no qualifying used
-#   - pre-quali  : use predicted qualifying only
-#   - post-quali : require actual qualifying
-#   - live       : auto-refresh until actual qualifying appears (then exit)
-#   - auto       : use actual when available, else predicted (default)
-python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode auto
-python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode pre-weekend
-python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode post-quali
-
-# Next event shortcut and current season default
-python scripts/predict.py predict --race next --session race --mode auto --season-current
-
-# Batch runs (entire season or specific rounds)
-python scripts/predict.py predict --year 2024 --season all --session race
-python scripts/predict.py predict --year 2024 --session race --rounds 1-10
-python scripts/predict.py predict --year 2024 --session race --rounds 1,3,5-7
-
-# Watch mode (auto-refresh every N seconds until quali is published)
-python scripts/predict.py predict watch --year 2025 --race "Italian Grand Prix" --interval 300
-
-# Live mode via --mode (single event)
-python scripts/predict.py predict --year 2025 --race "Italian Grand Prix" --session race --mode live --interval 300
-
-# Simulations (future seasons / what-ifs)
-# Provide an optional custom lineup CSV with at least columns: Driver, Team
-python scripts/predict.py predict simulate --year 2026 --race "Italian Grand Prix" --session race --lineup path/to/lineup.csv
-```
-
----
-
-## Training strategies and scenarios
-
-### Train separately vs train all
-
-- Qualifying only
-  - Use when you are tuning qualifying rankers (faster iteration) or you changed quali-specific config.
-  - Command:
-
-    ```bash
-    python scripts/predict.py train --model-type qualifying
-    ```
-
-- Race only
-  - Use when you are iterating on race model logic (e.g., DNF integration, race features) or changed race config.
-  - Command:
-
-    ```bash
-    python scripts/predict.py train --model-type race
-    ```
-
-- All (qualifying + race)
-  - Use after significant changes to features/config, after fetching a lot of new data, or before a new season.
-  - Command:
-
-    ```bash
-    python scripts/predict.py train  # same as --model-type all
-    ```
-
-When to retrain:
-
-- After `fetch-data` pulls new seasons/rounds you want reflected in training
-- After changing feature engineering or config defaults (e.g., ensemble metrics, ranker overrides)
-- After upgrading dependencies or model versions
-
-Optional hyperparameter tuning and ensembles:
-
-- In `configs/default.yaml`:
-  - `hyperparameter_optimization.enabled: true`
-  - `hyperparameter_optimization.objective_metric: spearman`  # good for ranking
-  - `hyperparameter_optimization.n_trials: 100` (increase if time allows)
-  - `models.ensemble_config.target_metric: spearman` (or `ndcg`)
-
-Notes:
-
-- HPO runs for non-ranker models by default. To benefit during qualifying, consider adding non-ranker base models or manually override ranker params under `models.qualifying.overrides`.
-
-### Prediction scenarios (when to use which)
-
-- `pre-weekend` (race)
-  - No actual quali available. Use to get early race outlook from historical/context.
-
-    ```bash
-    python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode pre-weekend
-    ```
-
-- `pre-quali` (race)
-  - Right before qualifying; still no actual quali. Similar to pre-weekend but closer in time.
-
-    ```bash
-    python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode pre-quali
-    ```
-
-- `post-quali` (race)
-  - After qualifying; uses actual quali if available to refine race positions.
-
-    ```bash
-    python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode post-quali
-    ```
-
-- `live`
-  - Auto-refreshes predictions periodically until actual qualifying is detected, then exits.
-
-    ```bash
-    python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode live --interval 300
-    ```
-
-- `auto` (default)
-  - Uses actual qualifying when present; otherwise falls back to predicted quali.
-
-    ```bash
-    python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode auto
-    ```
-
-### Recommended command sequences (chronological)
-
-- Fresh setup (or start of a season):
-
-  ```bash
-  python scripts/predict.py fetch-data --force
-  python scripts/predict.py train               # trains qualifying + race
-  python scripts/predict.py predict list-schedule --year 2025  # copy exact EventName
-  python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode auto
-  ```
-
-- Race week – pre-quali planning:
-
-  ```bash
-  python scripts/predict.py fetch-data
-  # retrain only if you changed features/config or fetched a lot of new historical data
-  # python scripts/predict.py train --model-type qualifying
-  python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session qualifying
-  python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode pre-quali
-  ```
-
-- After qualifying – finalize race outlook:
-
-  ```bash
-  python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode post-quali
-  ```
-
-- Model tuning loop (faster iterations):
-
-  ```bash
-  # Edit configs/default.yaml
-  #  - Set hyperparameter_optimization.enabled: true (optional)
-  #  - Set objective_metric / ensemble target_metric to spearman or ndcg
-  #  - Override ranker params under models.<target>.overrides as needed
-  python scripts/predict.py train --model-type qualifying
-  python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session qualifying
-  # Repeat for race when satisfied
-  python scripts/predict.py train --model-type race
-  python scripts/predict.py predict --year 2025 --race "Bahrain Grand Prix" --session race --mode auto
-  ```
-
-Utilities:
-
-- List official event names for a season:
-
-  ```bash
-  python scripts/predict.py predict list-schedule --year 2025
-  ```
-
-- Simulate future seasons or custom lineups:
-
-  ```bash
-  python scripts/predict.py predict simulate --year 2026 --race "Italian Grand Prix" --session race --lineup path/to/lineup.csv
-  ```
-
-## Key Features
-
-- **Modular Workflow** - Separate, independent commands for fetching data, training, and predicting.
-- **Prediction Scenarios** - `--mode` supports pre-weekend, pre-quali, post-quali, live, and auto.
-- **Next Event Shortcuts** - Use `--race next` and `--season-current` to target the upcoming race this year.
-- **Batch Runs** - Run entire seasons or ranges of rounds in a single command.
-- **Watch Mode** - `predict watch` auto-refreshes until actual qualifying appears.
-- **Simulations** - Future-season what-ifs with `predict simulate` and custom lineups.
-- **Intelligent Predictions** - Automatically uses post-qualifying data (auto mode) when available.
-- **Advanced Feature Engineering** - Creates over 100 F1-specific features, including weather and strategy factors.
-- **Ensemble Models** - Combines LightGBM and XGBoost (including ranking variants) for robust predictions.
-- **Configuration-Driven** - All settings are managed in a central `configs/default.yaml` file.
-
-## Project Structure
+Every command first mirrors newly published and recently updated sessions into `./data`, about 80 MB on the first run. Pass `--offline` to use the mirror as it is. Without a year and round, `forecast` picks the next event. Stages are `qualifying`, `race-pre-qualifying` and `race`, the default. `--json PATH` also writes the forecast or the per-event scores to a file.
 
 ```text
-f1_prediction_project/
-├── src/
-│   └── f1_predictor/             # Core prediction package
-│       ├── data_loader.py
-│       ├── feature_engineering_pipeline.py
-│       ├── model_training.py
-│       ├── prediction.py
-│       └── ...
-├── scripts/
-│   └── predict.py                # Main entry point for all commands
-├── configs/
-│   ├── default.yaml              # Central configuration file
-│   └── local.yaml.example
-├── artifacts/
-│   ├── models/                   # Trained model artifacts (.pkl)
-│   ├── predictions/              # Prediction outputs (.csv)
-│   ├── evaluation/
-│   ├── reports/
-│   └── visualizations/
-├── data/
-│   ├── raw/                      # Raw F1 data
-│   └── cache/                    # FastF1 and features caches
-├── logs/                         # System logs
+Qatar Grand Prix 2026, race, after qualifying
+Data before 2026-11-29 16:00 UTC; fitted on 193 events (log grid -1.374, race pace -1.584)
+
+     Driver  Team                    P1   Top 3  Top 10   Mean    DNF
+  1  RUS     Mercedes             52.2%   78.6%   88.0%    3.8  11.6%
+  2  ANT     Mercedes             31.7%   72.0%   87.5%    4.4  11.6%
+  3  NOR     McLaren               9.2%   51.3%   86.5%    5.5  12.1%
+  4  PIA     McLaren               2.1%   26.2%   85.6%    6.6  12.1%
+  5  VER     Red Bull Racing       2.3%   27.2%   83.3%    6.8  14.3%
 ```
 
-## Installation
+For development, install with `pip install -e ".[dev]"`, then run `ruff check .`, `ruff format --check .`, `mypy src` and `pytest`.
 
-```bash
-# 1. Clone the repository
-git clone https://github.com/yourname/f1_prediction_project.git
-cd f1_prediction_project
+## Data
 
-# 2. Create a virtual environment and install dependencies
-python -m venv .venv
-# On Windows: .\.venv\Scripts\Activate.ps1
-# On macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+Forecasts read the [Pitwall](https://thef1pitwall.com) timing corpus: static JSON for every session from 2018 onward, with classified results and every lap's time, pit, deletion and track status flags.
+
+## Layout
+
+```text
+src/gpforecast/
+  corpus.py     calendar, results and laps, with a local mirror
+  timing.py     clean-lap filtering and pace gaps
+  evidence.py   pooled pace, grid, championship order, retirement risk
+  model.py      reverse Plackett-Luce fit and sampling
+  stages.py     the three forecasts and their features
+  forecast.py   training sets and Monte Carlo probabilities
+  backtest.py   walk-forward evaluation and scores
+  cli.py        command line
 ```
-
-Python 3.10+ is recommended.
-
-## Configuration
-
-The entire system is controlled via `configs/default.yaml` (single source of truth). You can provide a gitignored `configs/local.yaml` for environment-specific overrides and secrets. Values support environment variable interpolation using `${VAR}` or `${VAR:-default}`.
-
-Examples:
-
-```yaml
-data_collection:
-  external_apis:
-    openweathermap_api_key: "${OPENWEATHER_API_KEY:-}"
-```
-
-Create `configs/local.yaml` to override any setting locally (do not commit):
-
-```yaml
-data_collection:
-  external_apis:
-    openweathermap_api_key: "${OPENWEATHER_API_KEY}"
-```
-
-Strict feature enforcement at inference is enabled by default via `general.strict_feature_enforcement: true`. Models persist their training feature list, imputation values, config hash, `model_version`, and git commit in `artifacts/models/*_model.metadata.json`.
-
-### Prediction Artifacts & Metadata
-
-Every prediction writes two files into `artifacts/predictions/`:
-
-- `<type>_predictions_<year>_<race>_<timestamp>.csv`
-- `<type>_predictions_<year>_<race>_<timestamp>.meta.json`
-
-The `.meta.json` includes:
-
-- `model_type`, `year`, `race_name`, `generated_at`
-- `model_version` (from `configs/default.yaml`)
-- `scenario` (e.g., `pre-weekend`, `pre-quali`, `post-quali`, `live`, `auto`, or `simulate`)
-- `features_used` (training-time feature list, when known)
-- `config_hash` (stable hash of the merged configuration for full traceability)
