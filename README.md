@@ -49,7 +49,7 @@ gpforecast forecast 2026 22 --stage qualifying
 gpforecast backtest --stage race-pre-qualifying
 ```
 
-Every command first mirrors newly published sessions into `./data`, about 80 MB on the first run. Pass `--offline` to use the mirror as it is. Without a year and round, `forecast` picks the next event. Stages are `qualifying`, `race-pre-qualifying` and `race`, the default. `--json PATH` also writes the forecast or the per-event scores to a file.
+Every command first mirrors newly published and recently updated sessions into `./data`, about 80 MB on the first run. Pass `--offline` to use the mirror as it is. Without a year and round, `forecast` picks the next event. Stages are `qualifying`, `race-pre-qualifying` and `race`, the default. `--json PATH` also writes the forecast or the per-event scores to a file.
 
 ```text
 Qatar Grand Prix 2026, race, after qualifying
@@ -63,7 +63,7 @@ Data before 2026-11-29 16:00 UTC; fitted on 193 events (log grid -1.374, race pa
   5  VER     Red Bull Racing       2.3%   27.2%   83.3%    6.8  14.3%
 ```
 
-For development, install with `pip install -e ".[dev]"`, then run `ruff check .`, `mypy src` and `pytest`.
+For development, install with `pip install -e ".[dev]"`, then run `ruff check .`, `ruff format --check .`, `mypy src` and `pytest`.
 
 ## Data
 
