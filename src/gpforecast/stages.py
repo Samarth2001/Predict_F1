@@ -139,12 +139,11 @@ class FieldBuilder:
                 lineup = self._lineup(self.corpus.results(session))
                 if lineup:
                     return lineup
-        for year in (event.year, event.year - 1):
-            for session in reversed(self.corpus.sessions(year)):
-                if session.kind == "R" and session.start < cutoff:
-                    lineup = self._lineup(self.corpus.results(session))
-                    if lineup:
-                        return lineup
+        for session in reversed(self.corpus.sessions(event.year)):
+            if session.kind == "R" and session.start < cutoff:
+                lineup = self._lineup(self.corpus.results(session))
+                if lineup:
+                    return lineup
         return {}
 
     def participants(self, stage: Stage, event: Event) -> dict[str, str]:
