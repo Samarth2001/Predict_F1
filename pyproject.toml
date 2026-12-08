@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gpforecast"
+version = "1.0.0"
+description = "Probabilistic Formula 1 race and qualifying forecasts, fitted and backtested on lap-level timing data."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Samarth Rayar" }]
+keywords = ["formula-1", "forecasting", "plackett-luce", "ranking", "motorsport"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+dependencies = [
+    "httpx>=0.27",
+    "numpy>=1.26",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy>=1.11",
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+gpforecast = "gpforecast.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Samarth2001/grand-prix-forecast"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gpforecast"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "N", "RUF", "SIM", "UP", "W"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+
+[[tool.mypy.overrides]]
+module = ["scipy.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
