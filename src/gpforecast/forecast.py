@@ -59,7 +59,7 @@ class Forecaster:
         self.corpus = corpus
         self.draws = draws
         self.fields = FieldBuilder(corpus, Evidence(corpus))
-        self._history: dict[tuple[Stage, tuple[str, ...], str], tuple[Field, Outcome] | None] = {}
+        self._history: dict[tuple[Stage, FeatureSet, str], tuple[Field, Outcome] | None] = {}
 
     def forecast(
         self, stage: Stage, event: Event, features: FeatureSet | None = None, entrants: dict[str, str] | None = None
@@ -101,13 +101,15 @@ class Forecaster:
         return rankings
 
     def _example(self, stage: Stage, features: FeatureSet, event: Event) -> tuple[Field, Outcome] | None:
-        key = (stage, features.names, event.key)
-        if key not in self._history:
-            self._history[key] = None
-            participants = self.fields.participants(stage, event)
-            if participants and self.fields.cutoff(stage, event) is not None:
-                field = self.fields.build(stage, event, features, participants)
-                outcome = self.fields.outcome(stage, event, field.drivers)
-                if outcome is not None and outcome.order.size > 1:
-                    self._history[key] = (field, outcome)
-        return self._history[key]
+        key = (stage, features, event.key)
+        if key in self._history:
+            return self._history[key]
+        example = None
+        participants = self.fields.participants(stage, event)
+        if participants and self.fields.cutoff(stage, event) is not None:
+            field = self.fields.build(stage, event, features, participants)
+            outcome = self.fields.outcome(stage, event, field.drivers)
+            if outcome is not None and outcome.order.size > 1:
+                example = (field, outcome)
+        self._history[key] = example
+        return example
