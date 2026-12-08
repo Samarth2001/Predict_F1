@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
+
 from gpforecast.backtest import Scored, mean, paired_interval, walk_forward
 from gpforecast.corpus import DEFAULT_URL, Corpus, Event
 from gpforecast.forecast import Forecast, Forecaster
@@ -16,18 +18,21 @@ TEST_FROM = 2023
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    corpus = Corpus(Path(args.data), args.url)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == "forecast" and args.year is not None and args.round is None:
+        parser.error("ROUND is required with YEAR")
+    corpus = Corpus(Path(args.data), None if args.offline else args.url)
     now = datetime.now(UTC)
-    fetched = 0 if args.offline else corpus.sync(now)
-    if args.command == "sync":
-        print(f"{fetched} files downloaded to {args.data}")
-        return 0
     try:
+        fetched = 0 if args.offline else corpus.sync(now)
+        if args.command == "sync":
+            print(f"{fetched} files downloaded to {args.data}")
+            return 0
         if args.command == "forecast":
             return _forecast(corpus, args, now)
         return _backtest(corpus, args)
-    except ValueError as error:
+    except (ValueError, RuntimeError, httpx.HTTPError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
@@ -64,7 +69,7 @@ def _forecast(corpus: Corpus, args: argparse.Namespace, now: datetime) -> int:
 
 
 def _event(corpus: Corpus, stage: Stage, year: int | None, rnd: int | None, now: datetime) -> Event:
-    if year is not None and rnd is not None:
+    if year is not None:
         match = next((e for e in corpus.events(year) if e.round == rnd), None)
         if match is None:
             raise ValueError(f"round {rnd} of {year} is not in the published calendar")
