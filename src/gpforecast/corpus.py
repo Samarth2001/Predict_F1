@@ -4,7 +4,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ DEFAULT_URL = "https://data.thef1pitwall.com/data"
 RESULTS = "results.json"
 LAPS = "laps2.json"
 SESSION_FILES = (RESULTS, LAPS)
+REFRESH_WINDOW = timedelta(days=14)
 
 Laps = dict[str, dict[str, list[Any]]]
 
@@ -88,7 +89,7 @@ class Corpus:
                 for s in self.sessions(year)
                 if s.start < now
                 for name in SESSION_FILES
-                if not (self.root / s.key / name).exists()
+                if now - s.start < REFRESH_WINDOW or not (self.root / s.key / name).exists()
             ]
         with ThreadPoolExecutor(max_workers=16) as pool:
             fetched = sum(payload is not None for payload in pool.map(self._fetch, paths))
@@ -130,19 +131,20 @@ class Corpus:
         for attempt in range(4):
             try:
                 response = self._client.get(f"{self.url}/{rel}")
-            except httpx.TransportError:
-                time.sleep(2**attempt)
-                continue
-            if response.status_code == 404:
-                return None
-            if response.status_code >= 500:
-                time.sleep(2**attempt)
-                continue
-            response.raise_for_status()
-            path = self.root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(response.content)
-            return response.json()
+                if response.status_code == 404:
+                    return None
+                if response.status_code < 500:
+                    response.raise_for_status()
+                    payload = response.json()
+                    path = self.root / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    partial = path.with_name(f"{path.name}.part")
+                    partial.write_bytes(response.content)
+                    partial.replace(path)
+                    return payload
+            except (httpx.TransportError, json.JSONDecodeError):
+                pass
+            time.sleep(2**attempt)
         raise RuntimeError(f"{self.url}/{rel} is unavailable")
 
 
