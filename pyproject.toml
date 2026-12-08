@@ -8,6 +8,7 @@ version = "1.0.0"
 description = "Probabilistic Formula 1 race and qualifying forecasts, fitted and backtested on lap-level timing data."
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
 authors = [{ name = "Samarth Rayar" }]
 keywords = ["formula-1", "forecasting", "plackett-luce", "ranking", "motorsport"]
 classifiers = [
